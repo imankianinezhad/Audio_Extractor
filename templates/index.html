@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>استخراج صدا از ویدیو</title>
+<title>استخراج صدا و دانلود ویدیو</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/vazirmatn@33.0.3/Vazirmatn-font-face.css">
 <style>
   :root{
@@ -36,6 +36,12 @@
   .go{margin-top:18px;width:100%;padding:13px;border:0;border-radius:10px;background:var(--accent);
       color:#fff;font:inherit;font-weight:700;cursor:pointer}
   .go:disabled{opacity:.5;cursor:not-allowed}
+  .seg{display:flex;gap:8px;margin-top:14px}
+  .seg label{flex:1;border:1px solid var(--line);border-radius:10px;padding:10px;text-align:center;cursor:pointer;color:var(--muted)}
+  .seg input{display:none}
+  .seg label:has(input:checked){border-color:var(--accent);color:var(--text);background:#4f8cff14}
+  .row{display:flex;gap:10px}.row>div{flex:1}
+  #video-opts{display:none}
   .status{margin-top:18px;display:none}
   .bar{height:8px;background:#11141a;border-radius:99px;overflow:hidden;margin-top:8px}
   .bar>div{height:100%;width:0;background:var(--accent);transition:width .2s}
@@ -53,9 +59,10 @@
 </head>
 <body>
 <main>
-  <h1>🎧 استخراج صدا از ویدیو</h1>
-  <p class="sub">صدا بدون تبدیل و با همان کیفیت اصلی از ویدیو جدا و روی هارد ذخیره می‌شود.</p>
+  <h1>🎧 استخراج صدا و دانلود ویدیو</h1>
+  <p class="sub">صدا بدون تبدیل و با همان کیفیت اصلی از ویدیو جدا می‌شود؛ ویدیوی یوتیوب هم با بهترین کیفیت دانلود می‌شود. همه‌چیز روی هارد ذخیره می‌شود.</p>
 
+  <div class="card err" id="nosrv" style="display:none;margin-bottom:14px;line-height:1.9"></div>
   <div class="card">
     <div class="tabs">
       <button class="tab active" data-pane="file">آپلود ویدیو</button>
@@ -73,15 +80,42 @@
 
     <div class="pane" id="pane-url">
       <input type="url" id="url" placeholder="https://www.youtube.com/watch?v=...">
+      <div class="seg">
+        <label><input type="radio" name="kind" value="audio" checked> 🎵 فقط صدا</label>
+        <label><input type="radio" name="kind" value="video"> 🎬 دانلود ویدیو</label>
+      </div>
+      <div id="video-opts" class="row">
+        <div>
+          <label class="lbl" for="quality">کیفیت</label>
+          <select id="quality">
+            <option value="best" selected>بهترین موجود</option>
+            <option value="2160">4K (2160p)</option>
+            <option value="1440">1440p</option>
+            <option value="1080">1080p</option>
+            <option value="720">720p</option>
+            <option value="480">480p</option>
+            <option value="360">360p</option>
+          </select>
+        </div>
+        <div>
+          <label class="lbl" for="container">فرمت فایل</label>
+          <select id="container">
+            <option value="mp4" selected>MP4 — پخش روی همه‌ی دستگاه‌ها</option>
+            <option value="mkv">MKV — بالاترین کیفیت ممکن</option>
+          </select>
+        </div>
+      </div>
     </div>
 
-    <label class="lbl" for="format">فرمت خروجی</label>
+    <div id="audio-opts">
+    <label class="lbl" for="format">فرمت خروجی صدا</label>
     <select id="format">
       <option value="original" selected>اصلی — کپی مستقیم، بدون هیچ افت کیفیت (پیشنهادی)</option>
       <option value="flac">FLAC — بدون افت، سازگار با بیشتر پلیرها</option>
       <option value="wav">WAV — بدون افت، برای ویرایش صدا</option>
       <option value="mp3">MP3 320kbps — سازگاری حداکثری (با افت جزئی)</option>
     </select>
+    </div>
 
     <button class="go" id="go">استخراج صدا</button>
 
@@ -94,7 +128,8 @@
 
   <p class="note">
     فایل‌ها علاوه بر دانلود در مرورگر، در این پوشه هم ذخیره می‌شوند:<br><code>{{ output_dir }}</code><br>
-    در حالت «اصلی» هیچ فشرده‌سازی مجددی انجام نمی‌شود. برای یوتیوب، بهترین ترک صوتی موجود دانلود می‌شود.
+    در حالت «اصلی» هیچ فشرده‌سازی مجددی انجام نمی‌شود. برای یوتیوب، بهترین ترک صوتی موجود دانلود می‌شود.<br>
+    ویدیو: MP4 روی همه‌ی گوشی‌ها و پلیرها پخش می‌شود. MKV کیفیت‌های بالاتر (مثل 4K یا 60fps با کدک VP9/AV1) را هم بدون تبدیل نگه می‌دارد؛ با VLC پخش کنید.
   </p>
 </main>
 
@@ -102,12 +137,46 @@
 const $ = s => document.querySelector(s);
 let mode = 'file', selected = null, busy = false;
 
+const NET_ERR = 'ارتباط با سرور برقرار نشد. مطمئن شوید پنجره‌ی ترمینال با دستور «python app.py» باز است و صفحه را از آدرس http://127.0.0.1:5000 باز کرده‌اید (نه با دوبار کلیک روی فایل HTML و نه از GitHub Pages).';
+const SERVED = '{{ "ok" }}' === 'ok';   // only true when Flask/Jinja rendered this page
+if (location.protocol === 'file:' || !SERVED) {
+  const box = document.getElementById('nosrv');
+  box.style.display = 'block';
+  box.textContent = '⚠️ این صفحه از سرور برنامه باز نشده است. ' + NET_ERR;
+}
+
+// fetch with friendly errors + automatic retries for temporary network problems
+async function api(url, opts = {}, retries = 0){
+  for (let i = 0; ; i++) {
+    try {
+      const r = await fetch(url, opts);
+      const text = await r.text();
+      let d; try { d = JSON.parse(text); } catch { throw new Error('پاسخ نامعتبر از سرور (کد ' + r.status + ').'); }
+      if (!r.ok) throw new Error(d.error || ('خطای سرور: ' + r.status));
+      return d;
+    } catch (e) {
+      const isNet = e instanceof TypeError;   // "Failed to fetch"
+      if (isNet && i < retries) { await new Promise(r => setTimeout(r, 1500)); continue; }
+      throw isNet ? new Error(NET_ERR) : e;
+    }
+  }
+}
+
 document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
   document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
   document.querySelectorAll('.pane').forEach(x => x.classList.remove('active'));
   t.classList.add('active'); mode = t.dataset.pane;
   $('#pane-' + mode).classList.add('active');
+  refreshMode();
 });
+function kind(){ return mode === 'url' ? document.querySelector('input[name=kind]:checked').value : 'audio'; }
+function refreshMode(){
+  const v = kind() === 'video';
+  $('#video-opts').style.display = v ? 'flex' : 'none';
+  $('#audio-opts').style.display = v ? 'none' : 'block';
+  $('#go').textContent = v ? 'دانلود ویدیو' : 'استخراج صدا';
+}
+document.querySelectorAll('input[name=kind]').forEach(r => r.onchange = refreshMode);
 
 const drop = $('#drop'), fileIn = $('#file');
 drop.onclick = () => fileIn.click();
@@ -140,9 +209,9 @@ $('#go').onclick = async () => {
       const url = $('#url').value.trim();
       if (!/^https?:\/\//i.test(url)) return setStatus('لینک معتبر وارد کنید.', 0, true);
       setBusy(true); setStatus('در حال ارسال لینک…', 0);
-      const r = await fetch('/api/url', {method:'POST', headers:{'Content-Type':'application/json'},
-                                         body: JSON.stringify({url, format})});
-      const d = await r.json(); if (!r.ok) throw new Error(d.error || 'خطا');
+      const d = await api('/api/url', {method:'POST', headers:{'Content-Type':'application/json'},
+                                       body: JSON.stringify({url, format, kind: kind(),
+                                         quality: $('#quality').value, container: $('#container').value})});
       jobId = d.job_id;
     }
     await poll(jobId);
@@ -156,14 +225,14 @@ function upload(file, format){
     const x = new XMLHttpRequest(); x.open('POST', '/api/upload');
     x.upload.onprogress = e => e.lengthComputable && setStatus('در حال آپلود… ' + Math.round(e.loaded/e.total*100) + '%', e.loaded/e.total*100);
     x.onload = () => { let d={}; try{d=JSON.parse(x.responseText)}catch{}; x.status<300 ? resolve(d.job_id) : reject(new Error(d.error||'آپلود ناموفق بود')); };
-    x.onerror = () => reject(new Error('ارتباط با سرور قطع شد.'));
+    x.onerror = () => reject(new Error(NET_ERR));
     x.send(fd);
   });
 }
 
 async function poll(id){
   while (true) {
-    const r = await fetch('/api/jobs/' + id); const j = await r.json();
+    const j = await api('/api/jobs/' + id, {}, 10);
     if (j.status === 'error') throw new Error(j.error || 'خطا');
     if (j.status === 'done') { setStatus('✅ انجام شد', 100); return showResults(j.files); }
     setStatus(j.message + (j.status==='downloading' && j.progress ? ' ' + Math.round(j.progress) + '%' : ''), j.progress);
@@ -174,14 +243,19 @@ async function poll(id){
 function esc(s){ return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 function showResults(files){
   $('#results').innerHTML = files.map(f => {
-    const chips = [
+    const chips = (f.type === 'video' ? [
+      f.resolution, f.fps && f.fps + ' fps',
+      f.vcodec && f.vcodec.toUpperCase(), f.acodec && f.acodec.toUpperCase(),
+      f.duration && new Date(f.duration*1000).toISOString().substr(f.duration>=3600?11:14, f.duration>=3600?8:5),
+      fmtSize(f.size)
+    ] : [
       f.codec && f.codec.toUpperCase(),
       f.sample_rate && (f.sample_rate/1000) + ' kHz',
       f.bits && f.bits + '-bit',
       f.channels && (f.channels===1?'Mono':f.channels===2?'Stereo':f.channels+' ch'),
       f.bit_rate && Math.round(f.bit_rate/1000) + ' kbps',
       f.language, fmtSize(f.size)
-    ].filter(Boolean).map(c => `<span class="chip">${esc(c)}</span>`).join('');
+    ]).filter(Boolean).map(c => `<span class="chip">${esc(c)}</span>`).join('');
     return `<div class="result"><div class="n">${esc(f.name)}</div>
       <div class="meta">${chips}</div>
       <div style="color:var(--muted);font-size:.85rem;margin-bottom:10px">روش: ${esc(f.mode)}</div>

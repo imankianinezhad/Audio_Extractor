@@ -1,5 +1,6 @@
 """
 Audio Extractor — استخراج صدا با کیفیت اصلی از ویدیو (فایل آپلودی یا لینک یوتیوب)
+و دانلود ویدیو از یوتیوب
 
 صدا بدون فشرده‌سازی مجدد (stream copy) از ویدیو جدا می‌شود، پس کیفیت دقیقاً
 همان کیفیت منبع است. خروجی روی هارد (پوشه‌ی output) ذخیره و در مرورگر هم
@@ -215,7 +216,42 @@ def process_upload(job_id: str, src: Path, title: str, out_format: str) -> None:
         shutil.rmtree(src.parent, ignore_errors=True)
 
 
-def process_url(job_id: str, url: str, out_format: str) -> None:
+VIDEO_QUALITIES = {"best", "2160", "1440", "1080", "720", "480", "360"}
+VIDEO_CONTAINERS = {"mp4", "mkv"}
+
+
+def video_format(quality: str, container: str) -> str:
+    h = "" if quality == "best" else f"[height<={quality}]"
+    if container == "mp4":
+        # سازگار با همه‌ی پلیرها و گوشی‌ها (H.264/AV1 + AAC)
+        fmt = (f"bv*{h}[ext=mp4]+ba[ext=m4a]/b{h}[ext=mp4]/"
+               f"bv*{h}+ba/b{h}")
+    else:
+        # MKV: بهترین کیفیت ممکن، بدون محدودیت کدک (VP9/AV1 + Opus)
+        fmt = f"bv*{h}+ba/b{h}"
+    # اگر رزولوشن فرمت‌ها نامعلوم بود، بهترین موجود
+    return fmt + ("/bv*+ba/b" if h else "")
+
+
+def video_info(path: Path) -> dict:
+    data, audio = probe(path)
+    v = next((s for s in data.get("streams", []) if s.get("codec_type") == "video"), {})
+    a = audio[0] if audio else {}
+    fps = None
+    if v.get("avg_frame_rate") and "/" in v["avg_frame_rate"]:
+        n, d = v["avg_frame_rate"].split("/")
+        fps = round(int(n) / int(d)) if int(d) else None
+    return {
+        "resolution": f"{v.get('width')}x{v.get('height')}" if v.get("height") else None,
+        "fps": fps,
+        "vcodec": v.get("codec_name"),
+        "acodec": a.get("codec_name"),
+        "duration": round(float(data.get("format", {}).get("duration", 0) or 0)),
+    }
+
+
+def process_url(job_id: str, url: str, out_format: str, kind: str = "audio",
+                quality: str = "best", container: str = "mp4") -> None:
     work = TMP_DIR / job_id
     work.mkdir(parents=True, exist_ok=True)
     try:
@@ -224,37 +260,79 @@ def process_url(job_id: str, url: str, out_format: str) -> None:
         except ImportError:
             raise RuntimeError("کتابخانه‌ی yt-dlp نصب نیست: pip install -U \"yt-dlp[default]\"")
 
+        label = "ویدیو" if kind == "video" else "صدا"
+        part = {"n": 0, "last": None}
+
         def hook(d):
             if d.get("status") == "downloading":
+                fn = d.get("filename")
+                if fn != part["last"]:
+                    part["last"] = fn
+                    part["n"] += 1
                 total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
                 done = d.get("downloaded_bytes") or 0
                 pct = (done / total * 100) if total else 0
+                suffix = f" (بخش {part['n']})" if kind == "video" else ""
                 update_job(job_id, status="downloading", progress=round(pct, 1),
-                           message="در حال دانلود صدا از لینک…")
+                           message=f"در حال دانلود {label}{suffix}…")
+
+        def pp_hook(d):
+            if d.get("status") == "started" and d.get("postprocessor") in ("Merger", "FFmpegMerger"):
+                update_job(job_id, status="processing", progress=100,
+                           message="در حال ادغام تصویر و صدا…")
 
         opts = {
-            # بهترین ترک صوتی موجود؛ اگر ترک جدا نبود، بهترین فایل کامل
-            "format": "bestaudio/best",
             "outtmpl": str(work / "%(id)s.%(ext)s"),
             "noplaylist": True,
             "quiet": True,
             "no_warnings": True,
+            "noprogress": True,
             "progress_hooks": [hook],
+            "postprocessor_hooks": [pp_hook],
         }
+        if kind == "video":
+            opts["format"] = video_format(quality, container)
+            opts["merge_output_format"] = container
+        else:
+            # بهترین ترک صوتی موجود؛ اگر ترک جدا نبود، بهترین فایل کامل
+            opts["format"] = "bestaudio/best"
+
         update_job(job_id, status="downloading", message="در حال دریافت اطلاعات لینک…")
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=True)
 
-        files = [p for p in work.iterdir() if p.is_file() and not p.name.endswith(".part")]
-        if not files:
-            raise RuntimeError("دانلود انجام نشد.")
-        src = max(files, key=lambda p: p.stat().st_size)
-        title = info.get("title") or info.get("id") or "audio"
-        extract_audio(job_id, src, title, out_format)
+        src = None
+        for rd in info.get("requested_downloads") or []:
+            fp = rd.get("filepath")
+            if fp and Path(fp).exists():
+                src = Path(fp)
+        if src is None:
+            files = [p for p in work.iterdir() if p.is_file() and not p.name.endswith(".part")]
+            if not files:
+                raise RuntimeError("دانلود انجام نشد.")
+            src = max(files, key=lambda p: p.stat().st_size)
+
+        title = info.get("title") or info.get("id") or kind
+
+        if kind == "audio":
+            extract_audio(job_id, src, title, out_format)
+            return
+
+        update_job(job_id, status="processing", message="در حال ذخیره‌ی ویدیو…", progress=100)
+        out = unique_path(OUTPUT_DIR, safe_name(title, "video"), src.suffix.lstrip(".") or container)
+        shutil.move(str(src), out)
+        vi = video_info(out)
+        mode = "MP4 (سازگار با همه‌ی دستگاه‌ها)" if container == "mp4" else "MKV (بالاترین کیفیت)"
+        update_job(job_id, status="done", message="انجام شد", progress=100, files=[{
+            "name": out.name, "path": str(out), "size": out.stat().st_size,
+            "mode": mode, "type": "video", **vi,
+        }])
     except Exception as e:  # noqa: BLE001
         msg = str(e)
-        if "Sign in to confirm" in msg or "bot" in msg.lower():
+        if "Sign in to confirm" in msg or "not a bot" in msg.lower():
             msg = "یوتیوب درخواست را مسدود کرد (تشخیص ربات). برنامه را روی کامپیوتر شخصی اجرا کنید یا yt-dlp را به‌روز کنید."
+        elif "Requested format is not available" in msg:
+            msg = "این کیفیت برای این ویدیو موجود نیست. کیفیت «بهترین» را امتحان کنید."
         update_job(job_id, status="error", error=msg, message="خطا")
     finally:
         shutil.rmtree(work, ignore_errors=True)
@@ -300,8 +378,17 @@ def api_url():
     if not re.match(r"^https?://", url, re.I):
         return jsonify(error="لینک معتبر نیست."), 400
 
+    kind = data.get("kind", "audio")
+    quality = str(data.get("quality", "best"))
+    container = data.get("container", "mp4")
+    if kind not in ("audio", "video") or quality not in VIDEO_QUALITIES \
+            or container not in VIDEO_CONTAINERS:
+        return jsonify(error="تنظیمات نامعتبر است."), 400
+
     job_id = new_job(url)
-    threading.Thread(target=process_url, args=(job_id, url, out_format), daemon=True).start()
+    threading.Thread(target=process_url,
+                     args=(job_id, url, out_format, kind, quality, container),
+                     daemon=True).start()
     return jsonify(job_id=job_id)
 
 
@@ -335,6 +422,13 @@ def check_deps() -> None:
     for tool in ("ffmpeg", "ffprobe"):
         if not shutil.which(tool):
             print(f"⚠️  {tool} پیدا نشد. لطفاً ffmpeg را نصب کنید (راهنما در README).")
+    try:
+        import yt_dlp
+        print(f"✅ yt-dlp {yt_dlp.version.__version__}")
+    except ImportError:
+        print('⚠️  yt-dlp نصب نیست: pip install -U "yt-dlp[default]"')
+    if not shutil.which("deno"):
+        print("⚠️  Deno پیدا نشد؛ برای لینک‌های یوتیوب لازم است (راهنما در README).")
 
 
 if __name__ == "__main__":
