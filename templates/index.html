@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>استخراج صدا از ویدیو</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/vazirmatn@33.0.3/Vazirmatn-font-face.css">
+<style>
+  :root{
+    --bg:#0f1115; --card:#181b22; --line:#2a2f3a; --text:#e8eaf0; --muted:#9aa3b2;
+    --accent:#4f8cff; --accent2:#22c55e; --err:#ef4444;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:Vazirmatn,Tahoma,sans-serif;background:var(--bg);color:var(--text);
+       min-height:100vh;display:flex;justify-content:center;padding:40px 16px}
+  main{width:100%;max-width:640px}
+  h1{font-size:1.6rem;margin:0 0 4px}
+  .sub{color:var(--muted);margin:0 0 24px;font-size:.95rem}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px}
+  .tabs{display:flex;gap:6px;margin-bottom:16px;background:#11141a;padding:4px;border-radius:10px}
+  .tab{flex:1;border:0;background:transparent;color:var(--muted);padding:10px;border-radius:8px;
+       font:inherit;cursor:pointer}
+  .tab.active{background:var(--line);color:var(--text)}
+  .pane{display:none}.pane.active{display:block}
+  .drop{border:2px dashed var(--line);border-radius:12px;padding:36px 16px;text-align:center;
+        cursor:pointer;transition:.15s}
+  .drop.over,.drop:hover{border-color:var(--accent);background:#4f8cff0d}
+  .drop strong{display:block;margin-bottom:6px}
+  .drop small{color:var(--muted)}
+  .fname{margin-top:10px;color:var(--accent);word-break:break-all}
+  input[type=url]{width:100%;padding:12px;border-radius:10px;border:1px solid var(--line);
+       background:#11141a;color:var(--text);font:inherit;direction:ltr;text-align:left}
+  label.lbl{display:block;margin:18px 0 6px;color:var(--muted);font-size:.9rem}
+  select{width:100%;padding:11px;border-radius:10px;border:1px solid var(--line);background:#11141a;
+         color:var(--text);font:inherit}
+  .go{margin-top:18px;width:100%;padding:13px;border:0;border-radius:10px;background:var(--accent);
+      color:#fff;font:inherit;font-weight:700;cursor:pointer}
+  .go:disabled{opacity:.5;cursor:not-allowed}
+  .status{margin-top:18px;display:none}
+  .bar{height:8px;background:#11141a;border-radius:99px;overflow:hidden;margin-top:8px}
+  .bar>div{height:100%;width:0;background:var(--accent);transition:width .2s}
+  .err{color:var(--err)}
+  .result{margin-top:14px;border:1px solid var(--line);border-radius:12px;padding:14px}
+  .result .n{font-weight:700;word-break:break-all}
+  .meta{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0}
+  .chip{background:#11141a;border:1px solid var(--line);border-radius:99px;padding:3px 10px;
+        font-size:.8rem;color:var(--muted);direction:ltr}
+  .dl{display:inline-block;background:var(--accent2);color:#04130a;text-decoration:none;
+      padding:9px 16px;border-radius:9px;font-weight:700}
+  .note{color:var(--muted);font-size:.82rem;margin-top:22px;line-height:1.9}
+  code{direction:ltr;unicode-bidi:embed;background:#11141a;padding:1px 6px;border-radius:5px}
+</style>
+</head>
+<body>
+<main>
+  <h1>🎧 استخراج صدا از ویدیو</h1>
+  <p class="sub">صدا بدون تبدیل و با همان کیفیت اصلی از ویدیو جدا و روی هارد ذخیره می‌شود.</p>
+
+  <div class="card">
+    <div class="tabs">
+      <button class="tab active" data-pane="file">آپلود ویدیو</button>
+      <button class="tab" data-pane="url">لینک یوتیوب</button>
+    </div>
+
+    <div class="pane active" id="pane-file">
+      <div class="drop" id="drop">
+        <strong>ویدیو را اینجا رها کنید یا کلیک کنید</strong>
+        <small>MP4، MKV، MOV، WEBM، AVI و … — حداکثر {{ max_mb }} مگابایت</small>
+        <div class="fname" id="fname"></div>
+      </div>
+      <input type="file" id="file" accept="video/*,audio/*,.mkv,.ts,.m2ts,.flv" hidden>
+    </div>
+
+    <div class="pane" id="pane-url">
+      <input type="url" id="url" placeholder="https://www.youtube.com/watch?v=...">
+    </div>
+
+    <label class="lbl" for="format">فرمت خروجی</label>
+    <select id="format">
+      <option value="original" selected>اصلی — کپی مستقیم، بدون هیچ افت کیفیت (پیشنهادی)</option>
+      <option value="flac">FLAC — بدون افت، سازگار با بیشتر پلیرها</option>
+      <option value="wav">WAV — بدون افت، برای ویرایش صدا</option>
+      <option value="mp3">MP3 320kbps — سازگاری حداکثری (با افت جزئی)</option>
+    </select>
+
+    <button class="go" id="go">استخراج صدا</button>
+
+    <div class="status" id="status">
+      <div id="msg"></div>
+      <div class="bar"><div id="bar"></div></div>
+    </div>
+    <div id="results"></div>
+  </div>
+
+  <p class="note">
+    فایل‌ها علاوه بر دانلود در مرورگر، در این پوشه هم ذخیره می‌شوند:<br><code>{{ output_dir }}</code><br>
+    در حالت «اصلی» هیچ فشرده‌سازی مجددی انجام نمی‌شود. برای یوتیوب، بهترین ترک صوتی موجود دانلود می‌شود.
+  </p>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+let mode = 'file', selected = null, busy = false;
+
+document.querySelectorAll('.tab').forEach(t => t.onclick = () => {
+  document.querySelectorAll('.tab').forEach(x => x.classList.remove('active'));
+  document.querySelectorAll('.pane').forEach(x => x.classList.remove('active'));
+  t.classList.add('active'); mode = t.dataset.pane;
+  $('#pane-' + mode).classList.add('active');
+});
+
+const drop = $('#drop'), fileIn = $('#file');
+drop.onclick = () => fileIn.click();
+fileIn.onchange = () => pick(fileIn.files[0]);
+['dragenter','dragover'].forEach(e => drop.addEventListener(e, ev => {ev.preventDefault(); drop.classList.add('over');}));
+['dragleave','drop'].forEach(e => drop.addEventListener(e, ev => {ev.preventDefault(); drop.classList.remove('over');}));
+drop.addEventListener('drop', ev => pick(ev.dataTransfer.files[0]));
+function pick(f){ if(!f) return; selected = f; $('#fname').textContent = f.name + ' — ' + fmtSize(f.size); }
+
+function fmtSize(b){ if(!b) return ''; const u=['B','KB','MB','GB']; let i=0; while(b>=1024&&i<3){b/=1024;i++} return b.toFixed(i?1:0)+' '+u[i]; }
+function setStatus(text, pct, isErr){
+  $('#status').style.display='block';
+  $('#msg').textContent = text; $('#msg').className = isErr ? 'err' : '';
+  $('#bar').style.width = (pct ?? 0) + '%';
+  $('#bar').style.background = isErr ? 'var(--err)' : 'var(--accent)';
+}
+function setBusy(v){ busy = v; $('#go').disabled = v; }
+
+$('#go').onclick = async () => {
+  if (busy) return;
+  $('#results').innerHTML = '';
+  const format = $('#format').value;
+  try {
+    let jobId;
+    if (mode === 'file') {
+      if (!selected) return setStatus('اول یک ویدیو انتخاب کنید.', 0, true);
+      setBusy(true);
+      jobId = await upload(selected, format);
+    } else {
+      const url = $('#url').value.trim();
+      if (!/^https?:\/\//i.test(url)) return setStatus('لینک معتبر وارد کنید.', 0, true);
+      setBusy(true); setStatus('در حال ارسال لینک…', 0);
+      const r = await fetch('/api/url', {method:'POST', headers:{'Content-Type':'application/json'},
+                                         body: JSON.stringify({url, format})});
+      const d = await r.json(); if (!r.ok) throw new Error(d.error || 'خطا');
+      jobId = d.job_id;
+    }
+    await poll(jobId);
+  } catch (e) { setStatus(e.message, 100, true); }
+  setBusy(false);
+};
+
+function upload(file, format){
+  return new Promise((resolve, reject) => {
+    const fd = new FormData(); fd.append('file', file); fd.append('format', format);
+    const x = new XMLHttpRequest(); x.open('POST', '/api/upload');
+    x.upload.onprogress = e => e.lengthComputable && setStatus('در حال آپلود… ' + Math.round(e.loaded/e.total*100) + '%', e.loaded/e.total*100);
+    x.onload = () => { let d={}; try{d=JSON.parse(x.responseText)}catch{}; x.status<300 ? resolve(d.job_id) : reject(new Error(d.error||'آپلود ناموفق بود')); };
+    x.onerror = () => reject(new Error('ارتباط با سرور قطع شد.'));
+    x.send(fd);
+  });
+}
+
+async function poll(id){
+  while (true) {
+    const r = await fetch('/api/jobs/' + id); const j = await r.json();
+    if (j.status === 'error') throw new Error(j.error || 'خطا');
+    if (j.status === 'done') { setStatus('✅ انجام شد', 100); return showResults(j.files); }
+    setStatus(j.message + (j.status==='downloading' && j.progress ? ' ' + Math.round(j.progress) + '%' : ''), j.progress);
+    await new Promise(r => setTimeout(r, 700));
+  }
+}
+
+function esc(s){ return String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function showResults(files){
+  $('#results').innerHTML = files.map(f => {
+    const chips = [
+      f.codec && f.codec.toUpperCase(),
+      f.sample_rate && (f.sample_rate/1000) + ' kHz',
+      f.bits && f.bits + '-bit',
+      f.channels && (f.channels===1?'Mono':f.channels===2?'Stereo':f.channels+' ch'),
+      f.bit_rate && Math.round(f.bit_rate/1000) + ' kbps',
+      f.language, fmtSize(f.size)
+    ].filter(Boolean).map(c => `<span class="chip">${esc(c)}</span>`).join('');
+    return `<div class="result"><div class="n">${esc(f.name)}</div>
+      <div class="meta">${chips}</div>
+      <div style="color:var(--muted);font-size:.85rem;margin-bottom:10px">روش: ${esc(f.mode)}</div>
+      <a class="dl" href="${f.url}" download>⬇ دانلود</a></div>`;
+  }).join('');
+}
+</script>
+</body>
+</html>
